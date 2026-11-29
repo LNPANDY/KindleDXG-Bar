@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.2.8 (2026-11-30)
+
+- 新增：**jffs 空间守护**（并入 `usb-guard.sh`，每 2 分钟巡检时顺带检查）
+  - 使用率 ≥ 85% 时自动清理 `/jffs/.sys/WebHistory/WebHistory.db`（网页历史，最无害）
+  - 仍不够则再清 `/jffs/.sys/TrafficAnalyzer/TrafficAnalyzer.db`（流量统计）
+  - 降到「告警线 − 10%」即停手；`nt_center.db`（通知中心）**不自动删** —— 有进程持有句柄且会丢通知，留人工决定
+  - 正常区间零写入（只在跨阈值时写一次 dbus `kindledash_jffs`），不磨损 nvram
+  - 阈值可用 `USBGUARD_JFFS_WARN` 覆盖
+- 插件页『运行环境 → U 盘守护』新增一行 `JFFS 空间：OK 47% / WARN 92% (清理 xxKB)`
+- 背景：本机 jffs 仅 47MB，实测被 TrafficAnalyzer(14.6MB) + nt_center(12.6MB) + WebHistory(3.6MB) 写满到 100%，
+  导致 `authorized_keys` 被截断成 0 字节（SSH 公钥登录失效）、配置与 cron 写入失败
+- 插件版本号 1.2.8
+
+
 ## v1.2.7 (2026-11-19)
 
 - 修复：**选了大字版却渲染成小字版** —— 根因是 `kindledash_config.sh` 的依赖兜底段写成

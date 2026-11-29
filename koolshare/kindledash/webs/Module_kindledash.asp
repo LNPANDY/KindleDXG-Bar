@@ -342,7 +342,18 @@ function validate(v) {
 		if (s.indexOf("OK") === 0) { col = "#3C3"; }
 		else if (s.indexOf("FIXED") === 0) { col = "#FC6"; tail = " <span style='color:#999'>（已自动修复，下次巡检确认无碍后转正常）</span>"; }
 		else { col = "#F66"; tail = " <span style='color:#F99'>（无法自动恢复：请检查 U 盘是否插好/是否需更换；换好后点『立即检测』）</span>"; }
-		el.innerHTML = "<span style='color:" + col + ";font-weight:bold'>" + s + "</span>" + tail;
+		// jffs 空间: 来自 dbus kindledash_jffs, "OK 47%" / "WARN 92% (清理 1234KB)"
+		// 这台路由器 jffs 只有 47MB, 写满后公钥/配置/cron 都会写失败, 所以单列一行
+		var jf = dbus["kindledash_jffs"] || "";
+		var jh = "";
+		if (jf) {
+			var jcol = (jf.indexOf("WARN") === 0) ? "#F66" : "#3C3";
+			var jnote = (jf.indexOf("WARN") === 0)
+				? " <span style='color:#999'>（守护已自动清理统计库，可稍后复查）</span>" : "";
+			jh = "<br><span style='color:#666'>JFFS 空间：</span><span style='color:" + jcol + ";font-weight:bold'>"
+			   + jf + "</span>" + jnote;
+		}
+		el.innerHTML = "<span style='color:" + col + ";font-weight:bold'>" + s + "</span>" + tail + jh;
 	}
 
 	function usb_check() {

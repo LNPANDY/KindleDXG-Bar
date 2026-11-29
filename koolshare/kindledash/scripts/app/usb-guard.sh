@@ -33,6 +33,8 @@ MNT=${USBGUARD_MNT:-/tmp/mnt/KINDLEDASH}
 DEV=${USBGUARD_DEV:-/dev/sda1}
 LOCK=/tmp/.usbguard.lock
 STATE=/tmp/.usbguard.state          # 上次状态 + 时间戳 (tmpfs, 重启失效无妨)
+JFFS_WARN=${USBGUARD_JFFS_WARN:-85}  # jffs 使用率告警线(%)
+JSTATE=/tmp/.usbguard.jffs           # 上次 jffs 状态, 避免每 2 分钟写 nvram
 TRY=/tmp/.usbguard.try              # 上次"动手修复"的时间戳 (fsck 节流用)
 LOG=/jffs/kindle-dash-usb.log
 MAXLOG=204800
@@ -91,6 +93,49 @@ in_throttle() {
   [ $(( $(date +%s) - _t )) -lt 900 ]
 }
 mark_try() { date +%s > "$TRY" 2>/dev/null; }
+
+# ---- jffs 空间守护 ----
+# 本机 jffs 只有 47MB, 固件的流量分析库/网页历史库会一直长。实测写满后
+# authorized_keys 被截断(SSH 公钥登录直接失效)、插件配置与 cron 都写不进去,
+# 而人往往过很久才发现。这里每轮顺手量一下, 过线就删最无害的那两个统计库。
+jffs_pct() {
+  df /jffs 2>/dev/null | sed -n '2p' | awk '{gsub(/%/,"",$5); print $5}'
+}
+
+jffs_guard() {
+  _u=$(jffs_pct)
+  case "$_u" in ''|*[!0-9]*) return 0;; esac
+  _prev=$(cat "$JSTATE" 2>/dev/null)
+  if [ "$_u" -lt "$JFFS_WARN" ]; then
+    # 正常区间: 只在"上次告警、这次回落"时写一次, 其余时间零写入
+    case "$_prev" in
+      WARN*|FIXED*)
+        dbus set kindledash_jffs="OK ${_u}%" 2>/dev/null
+        echo "OK:${_u}" > "$JSTATE" 2>/dev/null
+        log "jffs 已回落到 ${_u}%"
+        ;;
+    esac
+    return 0
+  fi
+  # 过线: 先清网页历史(最无害), 还不够再清流量分析; 降到告警线-10 就停。
+  # 通知中心库 nt_center.db 不自动删: 有进程持有句柄, 删了会丢通知, 留给人工。
+  _freed=0
+  for _db in /jffs/.sys/WebHistory/WebHistory.db /jffs/.sys/TrafficAnalyzer/TrafficAnalyzer.db; do
+    [ -f "$_db" ] || continue
+    _sz=$(du -sk "$_db" 2>/dev/null | awk '{print $1}')
+    case "$_sz" in ''|*[!0-9]*) _sz=0;; esac
+    rm -f "$_db" 2>/dev/null && _freed=$((_freed + _sz))
+    sync 2>/dev/null
+    _u=$(jffs_pct)
+    case "$_u" in ''|*[!0-9]*) break;; esac
+    [ "$_u" -lt $((JFFS_WARN - 10)) ] && break
+  done
+  _u2=$(jffs_pct)
+  case "$_u2" in ''|*[!0-9]*) _u2=$_u;; esac
+  log "jffs ${_u2}% 超阈值(${JFFS_WARN}%), 已清理统计库释放 ${_freed}KB"
+  dbus set kindledash_jffs="WARN ${_u2}% (清理 ${_freed}KB)" 2>/dev/null
+  echo "WARN:${_u2}" > "$JSTATE" 2>/dev/null
+}
 
 set_state() {                        # set_state <VERB> <detail>
   _v="$1"; _d=$2
@@ -211,6 +256,7 @@ echo $$ > "$LOCK/pid"
 trap 'rm -rf "$LOCK"' EXIT INT TERM
 
 rotate_log
+jffs_guard
 
 if dev_ok && mounted && rw_ok; then
   # 健康: 顺带体检"盘好但附属环境坏了"的情况 —— /opt 绑定丢失、crond 不在、
